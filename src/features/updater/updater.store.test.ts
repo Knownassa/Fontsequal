@@ -4,25 +4,20 @@ const updaterService = {
   checkForUpdate: mock<() => Promise<unknown>>(),
   getCurrentVersion: mock<() => Promise<string>>(),
   isDesktopTauri: mock<() => boolean>(),
-  normalizeUpdaterError: mock((error: unknown) => ({
-    message: "Update failed safely.",
-    diagnostic: error instanceof Error ? error.message : String(error),
-  })),
-  readDownloadEvent: mock((event: { event: string; data?: { chunkLength?: number; contentLength?: number } }, downloadedBytes: number) => {
-    if (event.event === "Started") return { downloadedBytes: 0, totalBytes: event.data?.contentLength, finished: false };
-    if (event.event === "Progress") return { downloadedBytes: downloadedBytes + (event.data?.chunkLength ?? 0), finished: false };
-    return { downloadedBytes, finished: true };
-  }),
   relaunchApplication: mock<() => Promise<void>>(),
   toUpdateDetails: mock((update: { version: string }) => ({ currentVersion: "1.0.0", version: update.version })),
 };
 
+// Bun shares a module mock across test files in one run, so keep the real pure helpers
+// (calculateProgress, normalizeReleaseNotes, normalizeUpdaterError, readDownloadEvent)
+// and replace only the functions that talk to Tauri.
+const actualUpdaterService = await import("./updater.service");
+
 mock.module("./updater.service", () => ({
+  ...actualUpdaterService,
   checkForUpdate: () => updaterService.checkForUpdate(),
   getCurrentVersion: () => updaterService.getCurrentVersion(),
   isDesktopTauri: () => updaterService.isDesktopTauri(),
-  normalizeUpdaterError: (error: unknown) => updaterService.normalizeUpdaterError(error),
-  readDownloadEvent: (event: { event: string; data?: { chunkLength?: number; contentLength?: number } }, downloadedBytes: number) => updaterService.readDownloadEvent(event, downloadedBytes),
   relaunchApplication: () => updaterService.relaunchApplication(),
   toUpdateDetails: (update: { version: string }) => updaterService.toUpdateDetails(update),
 }));
@@ -47,22 +42,11 @@ beforeEach(() => {
   updaterService.checkForUpdate.mockReset();
   updaterService.getCurrentVersion.mockReset();
   updaterService.isDesktopTauri.mockReset();
-  updaterService.normalizeUpdaterError.mockReset();
-  updaterService.readDownloadEvent.mockReset();
   updaterService.relaunchApplication.mockReset();
   updaterService.toUpdateDetails.mockReset();
   updaterService.isDesktopTauri.mockReturnValue(true);
   updaterService.getCurrentVersion.mockResolvedValue("1.0.0");
   updaterService.checkForUpdate.mockResolvedValue(null);
-  updaterService.normalizeUpdaterError.mockImplementation((error: unknown) => ({
-    message: "Update failed safely.",
-    diagnostic: error instanceof Error ? error.message : String(error),
-  }));
-  updaterService.readDownloadEvent.mockImplementation((event, downloadedBytes) => {
-    if (event.event === "Started") return { downloadedBytes: 0, totalBytes: event.data?.contentLength, finished: false };
-    if (event.event === "Progress") return { downloadedBytes: downloadedBytes + (event.data?.chunkLength ?? 0), finished: false };
-    return { downloadedBytes, finished: true };
-  });
   updaterService.relaunchApplication.mockResolvedValue();
   updaterService.toUpdateDetails.mockImplementation((update: { version: string }) => ({ currentVersion: "1.0.0", version: update.version }));
   useUpdaterStore.getState().resetUpdaterState();
@@ -94,7 +78,7 @@ describe("updater store", () => {
 
     await useUpdaterStore.getState().checkForUpdates();
 
-    expect(useUpdaterStore.getState()).toMatchObject({ status: "error", error: { message: "Update failed safely.", diagnostic: "check failed" } });
+    expect(useUpdaterStore.getState()).toMatchObject({ status: "error", error: { message: "The update could not be completed. Please try again.", diagnostic: "check failed" } });
   });
 
   test("tracks download progress when content length is absent", async () => {
